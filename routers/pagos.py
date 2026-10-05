@@ -7,7 +7,7 @@ from typing import List
 from database import get_db
 from models import Pago, PedidoCliente
 from schemas import PagoCreate, PagoOut
-from utils.cloudinary_helper import upload_image
+from utils.cloudinary_helper import leer_imagen, upload_image
 
 router = APIRouter(prefix="/pedido-clientes", tags=["pagos"])
 
@@ -55,13 +55,7 @@ def eliminar_pago(pc_id: int, pago_id: int, db: Session = Depends(get_db)):
     db.commit()
 
 
-@router.post("/{pc_id}/pagos/{pago_id}/comprobante", response_model=PagoOut)
-async def subir_comprobante(
-    pc_id: int,
-    pago_id: int,
-    file: UploadFile = File(...),
-    db: Session = Depends(get_db),
-):
+def _get_pago(pc_id: int, pago_id: int, db: Session) -> Pago:
     pago = db.query(Pago).filter(
         Pago.id == pago_id,
         Pago.pedido_cliente_id == pc_id,
@@ -69,8 +63,27 @@ async def subir_comprobante(
     ).first()
     if not pago:
         raise HTTPException(status_code=404, detail="Pago no encontrado")
+    return pago
 
-    content = await file.read()
+
+@router.delete("/{pc_id}/pagos/{pago_id}/comprobante", response_model=PagoOut)
+def eliminar_comprobante(pc_id: int, pago_id: int, db: Session = Depends(get_db)):
+    pago = _get_pago(pc_id, pago_id, db)
+    pago.comprobante_url = None
+    db.commit()
+    db.refresh(pago)
+    return pago
+
+
+@router.post("/{pc_id}/pagos/{pago_id}/comprobante", response_model=PagoOut)
+async def subir_comprobante(
+    pc_id: int,
+    pago_id: int,
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    pago = _get_pago(pc_id, pago_id, db)
+    content = await leer_imagen(file)
     url = upload_image(content, folder="facturador/comprobantes")
     pago.comprobante_url = url
     db.commit()

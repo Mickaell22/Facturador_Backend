@@ -1,25 +1,47 @@
-import os
-
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy.orm import Session
 
 from database import get_db
 from routers import clientes, export, items, pagos, pedidos, publico, stats
 from routers.auth import get_current_user, router as auth_router
 from routers.publico import og_preview
+from utils.config import FRONTEND_URL
 
 app = FastAPI(title="Facturador", version="1.0.0", redirect_slashes=False)
 
-_frontend_url = os.getenv("FRONTEND_URL", "*")
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[_frontend_url],
+    allow_origins=[FRONTEND_URL],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+_MENSAJES_422 = {
+    "greater_than": "debe ser mayor que {gt}",
+    "greater_than_equal": "no puede ser negativo",
+    "string_too_short": "no puede estar vacío",
+    "string_too_long": "es demasiado largo (máximo {max_length} caracteres)",
+    "decimal_max_places": "admite como máximo 2 decimales",
+    "decimal_max_digits": "es demasiado grande",
+    "missing": "es obligatorio",
+}
+
+
+@app.exception_handler(RequestValidationError)
+async def validacion_legible(_: Request, exc: RequestValidationError):
+    # detail como texto: el frontend lo muestra tal cual en el toast
+    partes = []
+    for e in exc.errors():
+        campo = str(e["loc"][-1]) if e.get("loc") else "dato"
+        plantilla = _MENSAJES_422.get(e["type"])
+        msg = plantilla.format(**(e.get("ctx") or {})) if plantilla else e["msg"]
+        partes.append(f"{campo.replace('_', ' ')}: {msg}")
+    return JSONResponse(status_code=422, content={"detail": "; ".join(partes)})
+
 
 # Sin proteccion: login/callback y facturas publicas
 app.include_router(auth_router)

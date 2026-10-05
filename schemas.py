@@ -1,12 +1,20 @@
-from pydantic import BaseModel
-from typing import Optional, List
+from pydantic import BaseModel, Field, StringConstraints
+from typing import Annotated, Optional, List
 from datetime import date, datetime
 from decimal import Decimal
+
+# Limites alineados con las columnas de models.py: sin esto un texto largo
+# revienta en la BD con un 500 en vez de un 422 legible.
+Nombre = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+Articulo = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+TipoPago = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
+Monto = Annotated[Decimal, Field(gt=0, max_digits=10, decimal_places=2)]
+Importe = Annotated[Decimal, Field(ge=0, max_digits=10, decimal_places=2)]
 
 
 # ── Alias ──────────────────────────────────────────────
 class AliasBase(BaseModel):
-    alias: str
+    alias: Nombre
 
 class AliasOut(AliasBase):
     id: int
@@ -15,13 +23,13 @@ class AliasOut(AliasBase):
 
 # ── Cliente ────────────────────────────────────────────
 class ClienteCreate(BaseModel):
-    nombre: str
-    comision_por_item: Optional[Decimal] = Decimal("0.50")
-    aliases: Optional[List[str]] = []
+    nombre: Nombre
+    comision_por_item: Optional[Importe] = Decimal("0.50")
+    aliases: Optional[List[Nombre]] = []
 
 class ClienteUpdate(BaseModel):
-    nombre: Optional[str] = None
-    comision_por_item: Optional[Decimal] = None
+    nombre: Optional[Nombre] = None
+    comision_por_item: Optional[Importe] = None
 
 class ClienteOut(BaseModel):
     id: int
@@ -29,6 +37,7 @@ class ClienteOut(BaseModel):
     comision_por_item: Decimal
     aliases: List[AliasOut] = []
     created_at: datetime
+    total_pedidos: int = 0
     model_config = {"from_attributes": True}
 
 
@@ -36,15 +45,15 @@ class ClienteOut(BaseModel):
 class ItemCreate(BaseModel):
     numero: Optional[int] = None
     link: Optional[str] = None
-    articulo: Optional[str] = None
-    precio: Optional[Decimal] = None
+    articulo: Optional[Articulo] = None
+    precio: Optional[Importe] = None
     activo: Optional[bool] = True
 
 class ItemUpdate(BaseModel):
     numero: Optional[int] = None
     link: Optional[str] = None
-    articulo: Optional[str] = None
-    precio: Optional[Decimal] = None
+    articulo: Optional[Articulo] = None
+    precio: Optional[Importe] = None
     activo: Optional[bool] = None
     imagen_url: Optional[str] = None
 
@@ -63,8 +72,8 @@ class ItemOut(BaseModel):
 
 # ── Pago ───────────────────────────────────────────────
 class PagoCreate(BaseModel):
-    monto: Decimal
-    tipo: Optional[str] = "transferencia"
+    monto: Monto
+    tipo: Optional[TipoPago] = "transferencia"
     notas: Optional[str] = None
 
 class PagoOut(BaseModel):
@@ -80,7 +89,7 @@ class PagoOut(BaseModel):
 
 # ── PedidoCliente ──────────────────────────────────────
 class PedidoClienteComisionUpdate(BaseModel):
-    comision_por_item: Decimal
+    comision_por_item: Importe
 
 class MoverClienteRequest(BaseModel):
     destino_pedido_id: int

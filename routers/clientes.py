@@ -1,11 +1,12 @@
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from typing import List
 
 from database import get_db
-from models import Cliente, ClienteAlias, PedidoCliente
+from models import Cliente, ClienteAlias, Pedido, PedidoCliente
 from schemas import ClienteCreate, ClienteUpdate, ClienteOut, AliasBase
 
 router = APIRouter(prefix="/clientes", tags=["clientes"])
@@ -13,12 +14,22 @@ router = APIRouter(prefix="/clientes", tags=["clientes"])
 
 @router.get("", response_model=List[ClienteOut])
 def listar_clientes(db: Session = Depends(get_db)):
-    return (
+    clientes = (
         db.query(Cliente)
         .filter(Cliente.deleted_at.is_(None))
         .order_by(Cliente.nombre)
         .all()
     )
+    conteo = dict(
+        db.query(PedidoCliente.cliente_id, func.count(PedidoCliente.id))
+        .join(PedidoCliente.pedido)
+        .filter(PedidoCliente.deleted_at.is_(None), Pedido.deleted_at.is_(None))
+        .group_by(PedidoCliente.cliente_id)
+        .all()
+    )
+    for c in clientes:
+        c.total_pedidos = conteo.get(c.id, 0)  # atributo transitorio para ClienteOut
+    return clientes
 
 
 @router.get("/{cliente_id}", response_model=ClienteOut)
@@ -33,19 +44,24 @@ def obtener_cliente(cliente_id: int, db: Session = Depends(get_db)):
 
 @router.post("", response_model=ClienteOut, status_code=status.HTTP_201_CREATED)
 def crear_cliente(data: ClienteCreate, db: Session = Depends(get_db)):
-    existente = db.query(Cliente).filter(
-        Cliente.nombre == data.nombre, Cliente.deleted_at.is_(None)
-    ).first()
-    if existente:
+    # nombre es UNIQUE en la BD aunque el cliente este borrado (soft delete):
+    # si ya existio, se reactiva en vez de chocar con un 500.
+    existente = db.query(Cliente).filter(Cliente.nombre == data.nombre).first()
+    if existente and existente.deleted_at is None:
         raise HTTPException(status_code=400, detail="Ya existe un cliente con ese nombre")
 
-    cliente = Cliente(nombre=data.nombre, comision_por_item=data.comision_por_item)
-    db.add(cliente)
+    if existente:
+        cliente = existente
+        cliente.deleted_at = None
+        cliente.comision_por_item = data.comision_por_item
+    else:
+        cliente = Cliente(nombre=data.nombre, comision_por_item=data.comision_por_item)
+        db.add(cliente)
     db.flush()
 
     for alias_str in (data.aliases or []):
         alias_str = alias_str.strip()
-        if alias_str:
+        if alias_str and not db.query(ClienteAlias).filter(ClienteAlias.alias == alias_str).first():
             db.add(ClienteAlias(cliente_id=cliente.id, alias=alias_str))
 
     db.commit()
@@ -61,7 +77,12 @@ def actualizar_cliente(cliente_id: int, data: ClienteUpdate, db: Session = Depen
     if not cliente:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
 
-    if data.nombre is not None:
+    if data.nombre is not None and data.nombre != cliente.nombre:
+        ocupado = db.query(Cliente).filter(Cliente.nombre == data.nombre).first()
+        if ocupado:
+            detalle = "Ya existe un cliente con ese nombre" if ocupado.deleted_at is None \
+                else "Ese nombre lo usa un cliente eliminado; créalo de nuevo para reactivarlo"
+            raise HTTPException(status_code=400, detail=detalle)
         cliente.nombre = data.nombre
     if data.comision_por_item is not None:
         cliente.comision_por_item = data.comision_por_item

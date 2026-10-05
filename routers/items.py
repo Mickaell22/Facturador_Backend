@@ -8,7 +8,7 @@ from typing import List
 from database import get_db
 from models import Item, PedidoCliente
 from schemas import ItemCreate, ItemUpdate, ItemOut, MoverItemsRequest
-from utils.cloudinary_helper import upload_image
+from utils.cloudinary_helper import leer_imagen, upload_image
 
 router = APIRouter(prefix="/pedido-clientes", tags=["items"])
 
@@ -142,7 +142,7 @@ async def subir_imagen_item(
     if not item:
         raise HTTPException(status_code=404, detail="Item no encontrado")
 
-    content = await file.read()
+    content = await leer_imagen(file)
     url = upload_image(content, folder="facturador/productos")
     item.imagen_url = url
     db.commit()
