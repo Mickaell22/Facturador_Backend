@@ -6,7 +6,7 @@ from typing import List
 from decimal import Decimal
 
 from database import get_db
-from models import Pedido, PedidoCliente, Cliente, Item, Pago
+from models import Pedido, PedidoCliente, Cliente
 from schemas import PedidoCreate, PedidoUpdate, PedidoOut, PedidoListOut, PedidoClienteOut, PedidoClienteComisionUpdate, MoverClienteRequest
 from utils.facturacion import items_a_facturar
 
@@ -291,37 +291,18 @@ def mover_cliente_a_pedido(pedido_id: int, cliente_id: int, data: MoverClienteRe
     db.add(pc_nuevo)
     db.flush()
 
-    now = datetime.now(timezone.utc)
-    for item in pc_origen.items:
+    # Se reasignan (no se copian): asi cada pago conserva su fecha original y
+    # no quedan duplicados borrados que inflen estadisticas.
+    # Via relacion (no FK suelta) para que el ORM saque cada uno de pc_origen;
+    # list() porque el backref modifica la coleccion mientras se recorre.
+    for item in list(pc_origen.items):
         if item.deleted_at is None:
-            db.add(Item(
-                pedido_cliente_id=pc_nuevo.id,
-                numero=item.numero,
-                link=item.link,
-                articulo=item.articulo,
-                imagen_url=item.imagen_url,
-                activo=item.activo,
-                precio=item.precio,
-            ))
-
-    for pago in pc_origen.pagos:
+            item.pedido_cliente = pc_nuevo
+    for pago in list(pc_origen.pagos):
         if pago.deleted_at is None:
-            db.add(Pago(
-                pedido_cliente_id=pc_nuevo.id,
-                monto=pago.monto,
-                tipo=pago.tipo,
-                comprobante_url=pago.comprobante_url,
-                notas=pago.notas,
-            ))
+            pago.pedido_cliente = pc_nuevo
 
-    pc_origen.deleted_at = now
-    for item in pc_origen.items:
-        if item.deleted_at is None:
-            item.deleted_at = now
-    for pago in pc_origen.pagos:
-        if pago.deleted_at is None:
-            pago.deleted_at = now
-
+    pc_origen.deleted_at = datetime.now(timezone.utc)
     db.commit()
 
     pc_nuevo = (
