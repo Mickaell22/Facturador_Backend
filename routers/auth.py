@@ -1,25 +1,26 @@
-import os
-from datetime import datetime, timedelta
+import secrets
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 import httpx
-from fastapi import APIRouter, HTTPException, Security
+from fastapi import APIRouter, Cookie, HTTPException, Security
 from fastapi.responses import RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
-GOOGLE_CLIENT_ID = os.getenv("GOOGLE_CLIENT_ID", "")
-GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "")
-GOOGLE_REDIRECT_URI = os.getenv(
-    "GOOGLE_REDIRECT_URI", "http://localhost:8000/auth/google/callback"
-)
-ALLOWED_EMAIL = os.getenv("ALLOWED_EMAIL", "")
-JWT_SECRET = os.getenv("JWT_SECRET")
-if not JWT_SECRET:
-    raise ValueError("JWT_SECRET env var is required — set it in .env")
-FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
+from utils.config import FRONTEND_URL, requerida
+
+GOOGLE_CLIENT_ID = requerida("GOOGLE_CLIENT_ID")
+GOOGLE_CLIENT_SECRET = requerida("GOOGLE_CLIENT_SECRET")
+GOOGLE_REDIRECT_URI = requerida("GOOGLE_REDIRECT_URI")
+ALLOWED_EMAIL = requerida("ALLOWED_EMAIL").lower()
+JWT_SECRET = requerida("JWT_SECRET")
+# Cookie del parametro `state` de OAuth (anti login-CSRF). Solo viaja en HTTPS
+# fuera de localhost.
+_STATE_COOKIE = "oauth_state"
+_COOKIE_SEGURA = GOOGLE_REDIRECT_URI.startswith("https://")
 
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_DAYS = 1
@@ -44,20 +45,34 @@ def get_current_user(
 
 @router.get("/google/login")
 def google_login():
+    state = secrets.token_urlsafe(32)
     params = {
         "client_id": GOOGLE_CLIENT_ID,
         "redirect_uri": GOOGLE_REDIRECT_URI,
         "response_type": "code",
         "scope": "openid email profile",
+        "state": state,
     }
     url = f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}"
-    return RedirectResponse(url)
+    res = RedirectResponse(url)
+    res.set_cookie(
+        _STATE_COOKIE, state, max_age=600, httponly=True,
+        secure=_COOKIE_SEGURA, samesite="lax", path="/auth",
+    )
+    return res
 
 
 @router.get("/google/callback")
-async def google_callback(code: str = None, error: str = None):
+async def google_callback(
+    code: str = None,
+    error: str = None,
+    state: str = None,
+    oauth_state: str = Cookie(None),
+):
     if error or not code:
         return RedirectResponse(f"{FRONTEND_URL}/login?error=cancelado")
+    if not state or not oauth_state or not secrets.compare_digest(state, oauth_state):
+        return RedirectResponse(f"{FRONTEND_URL}/login?error=oauth_failed")
 
     async with httpx.AsyncClient() as client:
         token_res = await client.post(
@@ -81,13 +96,17 @@ async def google_callback(code: str = None, error: str = None):
         )
         user_info = user_res.json()
 
-    email = user_info.get("email", "")
-    if email.lower() != ALLOWED_EMAIL.lower():
+    email = user_info.get("email", "").lower()
+    if email != ALLOWED_EMAIL or not user_info.get("email_verified"):
         return RedirectResponse(f"{FRONTEND_URL}/login?error=no_autorizado")
 
-    expires = datetime.utcnow() + timedelta(days=JWT_EXPIRE_DAYS)
+    expires = datetime.now(timezone.utc) + timedelta(days=JWT_EXPIRE_DAYS)
     token = jwt.encode(
         {"sub": email, "exp": expires}, JWT_SECRET, algorithm=JWT_ALGORITHM
     )
 
-    return RedirectResponse(f"{FRONTEND_URL}/login?token={token}")
+    # El token va en el fragmento (#): no llega a logs de servidores ni al
+    # header Referer, a diferencia de la query string.
+    res = RedirectResponse(f"{FRONTEND_URL}/login#token={token}")
+    res.delete_cookie(_STATE_COOKIE, path="/auth")
+    return res
