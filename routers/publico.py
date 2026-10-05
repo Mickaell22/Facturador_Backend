@@ -1,6 +1,5 @@
 import html as html_lib
 import json
-import os
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -9,29 +8,39 @@ from sqlalchemy.orm import Session, contains_eager, selectinload
 
 from database import get_db
 from models import Cliente, Pedido, PedidoCliente
+from utils.config import FRONTEND_URL
 from utils.facturacion import items_a_facturar
 
 router = APIRouter(prefix="/public", tags=["publico"])
 
-_FRONTEND_URL = os.getenv("FRONTEND_URL", "http://localhost:5173")
+
+def _pc_publico(token: str, db: Session) -> PedidoCliente:
+    """PedidoCliente vigente por token. Si se quito al cliente del pedido o se
+    borro el pedido, el enlace deja de funcionar."""
+    pc = (
+        db.query(PedidoCliente)
+        .join(PedidoCliente.pedido)
+        .options(
+            contains_eager(PedidoCliente.pedido),
+            selectinload(PedidoCliente.cliente),
+            selectinload(PedidoCliente.items),
+            selectinload(PedidoCliente.pagos),
+        )
+        .filter(
+            PedidoCliente.token_publico == token,
+            PedidoCliente.deleted_at.is_(None),
+            Pedido.deleted_at.is_(None),
+        )
+        .first()
+    )
+    if not pc:
+        raise HTTPException(status_code=404, detail="Enlace no valido")
+    return pc
 
 
 @router.get("/factura/{token}")
 def factura_publica(token: str, db: Session = Depends(get_db)):
-    pc = (
-        db.query(PedidoCliente)
-        .options(
-            selectinload(PedidoCliente.cliente),
-            selectinload(PedidoCliente.pedido),
-            selectinload(PedidoCliente.items),
-            selectinload(PedidoCliente.pagos),
-        )
-        .filter(PedidoCliente.token_publico == token)
-        .first()
-    )
-
-    if not pc:
-        raise HTTPException(status_code=404, detail="Enlace no valido")
+    pc = _pc_publico(token, db)
 
     comision_unit = Decimal(str(pc.comision_por_item if pc.comision_por_item is not None else pc.cliente.comision_por_item))
     items_activos = [i for i in pc.items if i.deleted_at is None]
@@ -81,7 +90,9 @@ def factura_publica(token: str, db: Session = Depends(get_db)):
 
 @router.get("/cliente/{token}")
 def historial_cliente_publico(token: str, db: Session = Depends(get_db)):
-    cliente = db.query(Cliente).filter(Cliente.token_publico == token).first()
+    cliente = db.query(Cliente).filter(
+        Cliente.token_publico == token, Cliente.deleted_at.is_(None)
+    ).first()
     if not cliente:
         raise HTTPException(status_code=404, detail="Enlace no valido")
 
@@ -93,7 +104,11 @@ def historial_cliente_publico(token: str, db: Session = Depends(get_db)):
             selectinload(PedidoCliente.items),
             selectinload(PedidoCliente.pagos),
         )
-        .filter(PedidoCliente.cliente_id == cliente.id, PedidoCliente.deleted_at.is_(None))
+        .filter(
+            PedidoCliente.cliente_id == cliente.id,
+            PedidoCliente.deleted_at.is_(None),
+            Pedido.deleted_at.is_(None),
+        )
         .order_by(Pedido.fecha.desc())
         .all()
     )
@@ -147,20 +162,7 @@ def historial_cliente_publico(token: str, db: Session = Depends(get_db)):
 @router.get("/p/{token}", response_class=HTMLResponse)
 def og_preview(token: str, db: Session = Depends(get_db)):
     """Sirve HTML con OG meta tags para previews en WhatsApp/Telegram y redirige al SPA."""
-    pc = (
-        db.query(PedidoCliente)
-        .options(
-            selectinload(PedidoCliente.cliente),
-            selectinload(PedidoCliente.pedido),
-            selectinload(PedidoCliente.items),
-            selectinload(PedidoCliente.pagos),
-        )
-        .filter(PedidoCliente.token_publico == token)
-        .first()
-    )
-
-    if not pc:
-        raise HTTPException(status_code=404, detail="Enlace no valido")
+    pc = _pc_publico(token, db)
 
     comision_unit = Decimal(str(pc.comision_por_item if pc.comision_por_item is not None else pc.cliente.comision_por_item))
     items_activos = [i for i in pc.items if i.deleted_at is None]
@@ -179,7 +181,7 @@ def og_preview(token: str, db: Session = Depends(get_db)):
         f"Pedido #{pedido_num} — {len(items_facturables)} articulo{'s' if len(items_facturables) != 1 else ''} "
         f"— Total: ${float(total):.2f} — {estado_txt}"
     )
-    destino_url = f"{_FRONTEND_URL}/p/{token}"
+    destino_url = f"{FRONTEND_URL}/p/{token}"
     destino_attr = html_lib.escape(destino_url, quote=True)
     destino_js = json.dumps(destino_url)
 
