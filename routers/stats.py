@@ -1,11 +1,11 @@
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func
 from sqlalchemy.orm import Session, contains_eager, selectinload
 
 from database import get_db
-from models import Cliente, Item, Pago, Pedido, PedidoCliente
+from models import Cliente, Pedido, PedidoCliente
 from utils.facturacion import items_a_facturar
 
 router = APIRouter(prefix="/stats", tags=["stats"])
@@ -13,9 +13,11 @@ router = APIRouter(prefix="/stats", tags=["stats"])
 
 @router.get("/dashboard")
 def dashboard_stats(db: Session = Depends(get_db)):
-    total_pedidos = db.query(func.count(Pedido.id)).scalar() or 0
-    total_clientes = db.query(func.count(Cliente.id)).scalar() or 0
-    total_cobrado = Decimal(str(db.query(func.sum(Pago.monto)).scalar() or 0))
+    # Todo se cuenta solo sobre registros vigentes: antes se sumaban pagos
+    # eliminados (y los duplicados que dejaba mover un cliente) en "Cobrado".
+    total_pedidos = db.query(func.count(Pedido.id)).filter(Pedido.deleted_at.is_(None)).scalar() or 0
+    total_clientes = db.query(func.count(Cliente.id)).filter(Cliente.deleted_at.is_(None)).scalar() or 0
+    total_cobrado = Decimal("0")
 
     pedido_clientes = (
         db.query(PedidoCliente)
@@ -42,6 +44,7 @@ def dashboard_stats(db: Session = Depends(get_db)):
         total = subtotal + comision
         total_pagado_pc = sum(Decimal(str(p.monto)) for p in pc.pagos if p.deleted_at is None)
         saldo = total - total_pagado_pc
+        total_cobrado += total_pagado_pc
 
         total_items += len(items_activos)
         total_general += total
@@ -65,7 +68,6 @@ def dashboard_stats(db: Session = Depends(get_db)):
 def historial_cliente(cliente_id: int, db: Session = Depends(get_db)):
     cliente = db.query(Cliente).filter(Cliente.id == cliente_id).first()
     if not cliente:
-        from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
 
     pedido_clientes = (
@@ -119,7 +121,7 @@ def historial_cliente(cliente_id: int, db: Session = Depends(get_db)):
             "pedido_id": pc.pedido.id,
             "pedido_numero": pc.pedido.numero,
             "fecha": str(pc.pedido.fecha),
-            "total_items": len(pc.items),
+            "total_items": len([i for i in pc.items if i.deleted_at is None]),
             "items_activos": len(items_facturables),
             "subtotal": float(subtotal),
             "comision": float(comision),
