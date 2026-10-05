@@ -77,6 +77,8 @@ ALLOWED_EMAIL=tu_email@gmail.com
 FRONTEND_URL=http://localhost:5173
 ```
 
+Todas las variables son obligatorias: si falta alguna, la API no arranca y dice cuál.
+
 ---
 
 ## Instalación local
@@ -107,7 +109,7 @@ Documentación interactiva en `http://localhost:8000/docs`
 | Método | Ruta | Auth | Descripción |
 |--------|------|------|-------------|
 | GET | `/auth/google/login` | — | Inicia OAuth con Google |
-| GET | `/auth/google/callback` | — | Callback OAuth, devuelve JWT |
+| GET | `/auth/google/callback` | — | Callback OAuth, redirige a `/login#token=<JWT>` |
 | GET | `/clientes` | JWT | Listar clientes |
 | POST | `/clientes` | JWT | Crear cliente |
 | GET | `/pedidos` | JWT | Listar pedidos |
@@ -119,6 +121,7 @@ Documentación interactiva en `http://localhost:8000/docs`
 | POST | `/pedido-clientes/{id}/pagos` | JWT | Registrar pago |
 | POST | `/pedido-clientes/{id}/items/{id}/imagen` | JWT | Subir imagen de producto |
 | POST | `/pedido-clientes/{id}/pagos/{id}/comprobante` | JWT | Subir comprobante |
+| DELETE | `/pedido-clientes/{id}/pagos/{id}/comprobante` | JWT | Quitar comprobante |
 | GET | `/pedidos/{id}/export` | JWT | Exportar a Excel |
 | GET | `/stats/dashboard` | JWT | Estadísticas globales |
 | GET | `/public/factura/{token}` | — | Factura pública del cliente |

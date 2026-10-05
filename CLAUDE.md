@@ -88,6 +88,7 @@ JWT_SECRET                 # string largo y aleatorio
 ALLOWED_EMAIL              # unico correo autorizado
 FRONTEND_URL               # http://localhost:5173 (dev)
 ```
+- Todas son OBLIGATORIAS: `utils/config.requerida()` hace fallar el arranque si falta alguna. No hay defaults a localhost en el codigo (CORS ya no cae en `"*"`)
 
 ## Optimizaciones de rendimiento aplicadas
 - Connection pool configurado en `database.py`: `pool_size=5`, `max_overflow=10`, `pool_pre_ping=True`, `pool_recycle=1800`
@@ -122,7 +123,7 @@ alembic revision --autogenerate -m "descripcion"
 alembic upgrade head
 ```
 
-En Railway el Procfile corre `alembic upgrade head` antes de iniciar uvicorn, por lo que las migraciones se aplican automaticamente en cada deploy. El `create_all` fue eliminado de main.py — Alembic es la unica fuente de verdad del schema.
+En Railway las migraciones las corre el Deploy Command (`alembic upgrade head`), no el Procfile. El `create_all` fue eliminado de main.py — Alembic es la unica fuente de verdad del schema.
 
 ## Soft delete
 - Las tablas clientes, pedidos, pedido_clientes, items y pagos tienen columna `deleted_at TIMESTAMP`
@@ -149,9 +150,26 @@ En Railway el Procfile corre `alembic upgrade head` antes de iniciar uvicorn, po
 ## Mover artículos entre clientes/pedidos
 - Endpoint `POST /pedido-clientes/{pc_id}/items/mover` en `routers/items.py` (`mover_items`)
 - Body `MoverItemsRequest`: `item_ids: List[int]` + `destino_pc_id: int`
-- A diferencia de `mover_cliente_a_pedido` (pedidos.py), que mueve al cliente ENTERO y DUPLICA items/pagos en un PedidoCliente nuevo, este endpoint **reasigna** los items: cambia `Item.pedido_cliente_id` al destino. No crea filas nuevas, no toca pagos y conserva precio/imagen/activo. Por eso el `destino_pc_id` debe existir y estar activo (no se autocrea)
+- `mover_cliente_a_pedido` (pedidos.py) mueve al cliente ENTERO: crea un PedidoCliente nuevo en el destino y le **reasigna** items y pagos (via relacion, no FK suelta). Antes los copiaba: los pagos perdian su fecha original (server_default now) y las copias borradas inflaban "Cobrado". Este endpoint tambien **reasigna** los items: cambia `Item.pedido_cliente_id` al destino. No crea filas nuevas, no toca pagos y conserva precio/imagen/activo. Por eso el `destino_pc_id` debe existir y estar activo (no se autocrea)
 - Los items movidos se renumeran al final del cliente destino (`max(numero)+1`) para no colisionar con su `Item.numero` existente
 - Valida que TODOS los `item_ids` pertenezcan al `pc_id` origen y no esten soft-deleted; si falta alguno, 400
+
+## Validacion y errores
+- Limites en `schemas.py` alineados con las columnas: `Nombre` (1-100, strip), `Articulo` (<=200), `Monto` (>0), `Importe` (>=0, precio/comision). Un texto mas largo que la columna antes daba 500
+- `main.py` convierte los 422 de Pydantic en `{"detail": "campo: mensaje"}` (texto en español): el frontend muestra `detail` tal cual si es string
+- Subidas (`utils/cloudinary_helper.leer_imagen`): solo `image/*` (415) y maximo 10 MB (413)
+- `clientes.nombre` es UNIQUE global aunque haya soft delete: crear un cliente con el nombre de uno eliminado lo **reactiva**; renombrar a un nombre ocupado da 400
+- `ClienteOut.total_pedidos` se rellena solo en el listado (atributo transitorio); en los demas endpoints vale 0
+
+## Estadisticas
+- `dashboard_stats` cuenta solo registros vigentes (pedidos, clientes y pagos de pedido_clientes vigentes). Antes sumaba todos los pagos, incluidos los eliminados
+
+## Enlaces publicos
+- `/public/factura/{token}`, `/p/{token}` y `/public/cliente/{token}` responden 404 si el pedido-cliente, el pedido o el cliente estan eliminados
+
+## Auth
+- OAuth con `state` (cookie httponly `oauth_state`, path `/auth`, 10 min) contra login-CSRF; solo correos con `email_verified`
+- El JWT vuelve al frontend en el fragmento: `/login#token=...` (no queda en logs ni en Referer). El frontend acepta tambien `?token=` por compatibilidad
 
 ## Comision historica
 - `pedido_clientes.comision_por_item` guarda la comision vigente al momento de agregar el cliente al pedido
