@@ -46,4 +46,13 @@ assert numeros(pc.id) == [1, 2, 3]
 assert c.post(f"/pedido-clientes/{pc.id}/items/mover",
               json={"item_ids": [ids[0]], "destino_pc_id": otro.id}).status_code == 200
 assert numeros(pc.id) == [1, 2] and numeros(otro.id) == [1]
+
+# La relacion pc.items (factura, Excel, detalle) sale ordenada por numero
+from models import Item
+s = Session()
+for n in (3, 1, 2):
+    s.add(Item(pedido_cliente_id=otro.id, numero=n + 10, precio=1))
+s.commit()
+s.expire_all()
+assert [i.numero for i in s.get(PedidoCliente, otro.id).items] == [1, 11, 12, 13]
 print("ok")

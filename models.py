@@ -16,7 +16,7 @@ class Cliente(Base):
     deleted_at = Column(DateTime(timezone=True), nullable=True)
 
     aliases = relationship("ClienteAlias", back_populates="cliente", cascade="all, delete-orphan")
-    pedido_clientes = relationship("PedidoCliente", back_populates="cliente")
+    pedido_clientes = relationship("PedidoCliente", back_populates="cliente", order_by="PedidoCliente.id")
 
 
 class ClienteAlias(Base):
@@ -39,7 +39,10 @@ class Pedido(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     deleted_at = Column(DateTime(timezone=True), nullable=True)
 
-    pedido_clientes = relationship("PedidoCliente", back_populates="pedido", cascade="all, delete-orphan")
+    # Clientes en el orden en que se agregaron al pedido (sin order_by, Postgres
+    # devuelve un orden fisico que cambia con cada UPDATE)
+    pedido_clientes = relationship("PedidoCliente", back_populates="pedido", cascade="all, delete-orphan",
+                                   order_by="PedidoCliente.id")
 
 
 class PedidoCliente(Base):
@@ -60,8 +63,12 @@ class PedidoCliente(Base):
 
     pedido = relationship("Pedido", back_populates="pedido_clientes")
     cliente = relationship("Cliente", back_populates="pedido_clientes")
-    items = relationship("Item", back_populates="pedido_cliente", cascade="all, delete-orphan")
-    pagos = relationship("Pago", back_populates="pedido_cliente", cascade="all, delete-orphan")
+    # Orden explicito: sin el, Postgres devuelve el orden fisico de las filas, que
+    # cambia al hacer UPDATE (p.ej. al renumerar) y desordena facturas y Excel.
+    items = relationship("Item", back_populates="pedido_cliente", cascade="all, delete-orphan",
+                         order_by="[Item.numero.asc().nulls_last(), Item.id]")
+    pagos = relationship("Pago", back_populates="pedido_cliente", cascade="all, delete-orphan",
+                         order_by="[Pago.fecha, Pago.id]")
 
 
 class Item(Base):

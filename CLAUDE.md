@@ -160,6 +160,8 @@ En Railway las migraciones las corre el Deploy Command (`alembic upgrade head`),
 - La migracion `7e5a2c3d4f6b` corrigio los datos viejos (no tiene downgrade: los numeros con huecos no se guardan)
 - `get_db` usa `autoflush=False`: por eso `_renumerar` hace `db.flush()` antes de consultar
 - La carga en lote ignora el `numero` del body y numera al final del cliente
+- `Pedido.pedido_clientes` / `Cliente.pedido_clientes` ordenan por id y `PedidoCliente.pagos` por (fecha, id), por la misma razon.
+- `PedidoCliente.items` tiene `order_by` (numero, id) en models.py. Sin el, Postgres devuelve el orden fisico de las filas, que cambia tras un UPDATE (renumerar) y desordenaba factura/Excel. No hace falta ordenar a mano en los routers
 - Self-check: `python -m tests.test_items_lote` (SQLite en memoria, salta auth; necesita las dependencias instaladas)
 
 ## Validacion y errores
