@@ -100,6 +100,10 @@ class MoverItemsRequest(BaseModel):
     item_ids: List[int]
     destino_pc_id: int
 
+class CargarItemsRequest(BaseModel):
+    # Carga en lote ("Cargar carrito"): todos se crean en una sola transaccion.
+    items: List[ItemCreate] = Field(min_length=1, max_length=200)
+
 class PedidoClienteOut(BaseModel):
     id: int
     cliente_id: int

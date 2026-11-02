@@ -57,6 +57,7 @@ backend/
 ### Items (requieren JWT)
 - GET/POST `/pedido-clientes/{pc_id}/items`
 - POST `/pedido-clientes/{pc_id}/items/mover` — mueve artículos sueltos al `destino_pc_id` (mismo pedido u otro)
+- POST `/pedido-clientes/{pc_id}/items/lote` — "Cargar carrito": crea varios items en un solo insert (body `{items: [ItemCreate]}`, 1-200); devuelve los items en el mismo orden
 - PUT/DELETE `/pedido-clientes/{pc_id}/items/{item_id}`
 - POST `/pedido-clientes/{pc_id}/items/{item_id}/imagen`
 
@@ -153,6 +154,13 @@ En Railway las migraciones las corre el Deploy Command (`alembic upgrade head`),
 - `mover_cliente_a_pedido` (pedidos.py) mueve al cliente ENTERO: crea un PedidoCliente nuevo en el destino y le **reasigna** items y pagos (via relacion, no FK suelta). Antes los copiaba: los pagos perdian su fecha original (server_default now) y las copias borradas inflaban "Cobrado". Este endpoint tambien **reasigna** los items: cambia `Item.pedido_cliente_id` al destino. No crea filas nuevas, no toca pagos y conserva precio/imagen/activo. Por eso el `destino_pc_id` debe existir y estar activo (no se autocrea)
 - Los items movidos se renumeran al final del cliente destino (`max(numero)+1`) para no colisionar con su `Item.numero` existente
 - Valida que TODOS los `item_ids` pertenezcan al `pc_id` origen y no esten soft-deleted; si falta alguno, 400
+
+## Numeracion de items (sin huecos)
+- `Item.numero` se mantiene seguido 1..n por pedido-cliente: `_renumerar()` en `routers/items.py` corre al borrar un item y en el origen al moverlos (incluye inactivos, orden `numero, id`). Antes quedaban huecos (#01, #03...) en factura/Excel
+- La migracion `7e5a2c3d4f6b` corrigio los datos viejos (no tiene downgrade: los numeros con huecos no se guardan)
+- `get_db` usa `autoflush=False`: por eso `_renumerar` hace `db.flush()` antes de consultar
+- La carga en lote ignora el `numero` del body y numera al final del cliente
+- Self-check: `python -m tests.test_items_lote` (SQLite en memoria, salta auth; necesita las dependencias instaladas)
 
 ## Validacion y errores
 - Limites en `schemas.py` alineados con las columnas: `Nombre` (1-100, strip), `Articulo` (<=200), `Monto` (>0), `Importe` (>=0, precio/comision). Un texto mas largo que la columna antes daba 500
