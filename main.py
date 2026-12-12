@@ -43,6 +43,19 @@ async def validacion_legible(_: Request, exc: RequestValidationError):
     return JSONResponse(status_code=422, content={"detail": "; ".join(partes)})
 
 
+@app.exception_handler(Exception)
+async def error_interno(_: Request, __: Exception):
+    # Este handler corre por fuera de CORSMiddleware: sin la cabecera a mano, el
+    # navegador bloquea el 500 y el frontend lo muestra como "Sin conexion".
+    # Va sin `detail` para que el frontend use el mensaje propio de cada accion.
+    # La excepcion se sigue propagando, asi que el traceback queda en los logs.
+    return JSONResponse(
+        status_code=500,
+        content={"error": "interno"},
+        headers={"Access-Control-Allow-Origin": FRONTEND_URL, "Access-Control-Allow-Credentials": "true", "Vary": "Origin"},
+    )
+
+
 # Sin proteccion: login/callback y facturas publicas
 app.include_router(auth_router)
 app.include_router(publico.router)

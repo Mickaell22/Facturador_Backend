@@ -176,6 +176,7 @@ En Railway las migraciones las corre el Deploy Command (`alembic upgrade head`),
 ## Validacion y errores
 - Limites en `schemas.py` alineados con las columnas: `Nombre` (1-100, strip), `Articulo` (<=200), `Monto` (>0), `Importe` (>=0, precio/comision). Un texto mas largo que la columna antes daba 500
 - `main.py` convierte los 422 de Pydantic en `{"detail": "campo: mensaje"}` (texto en español): el frontend muestra `detail` tal cual si es string
+- Los 500 no previstos salen de `error_interno` (`main.py`) con las cabeceras CORS puestas a mano: ese handler corre por fuera de `CORSMiddleware`, y sin ellas el frontend mostraba "Sin conexión" ante cualquier fallo del servidor. No lleva `detail` a proposito, para que el front use el mensaje de cada accion. Self-check: `python -m tests.test_error_500`
 - Subidas (`utils/cloudinary_helper.leer_imagen`): solo `image/*` (415) y maximo 10 MB (413)
 - `clientes.nombre` es UNIQUE global aunque haya soft delete: crear un cliente con el nombre de uno eliminado lo **reactiva**; renombrar a un nombre ocupado da 400
 - `ClienteOut.total_pedidos` se rellena solo en el listado (atributo transitorio); en los demas endpoints vale 0
