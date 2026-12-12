@@ -164,6 +164,15 @@ En Railway las migraciones las corre el Deploy Command (`alembic upgrade head`),
 - `PedidoCliente.items` tiene `order_by` (numero, id) en models.py. Sin el, Postgres devuelve el orden fisico de las filas, que cambia tras un UPDATE (renumerar) y desordenaba factura/Excel. No hace falta ordenar a mano en los routers
 - Self-check: `python -m tests.test_items_lote` (SQLite en memoria, salta auth; necesita las dependencias instaladas)
 
+## Historial de cambios (bitacora)
+- Tabla `cambios` (usuario, descripcion, pedido_id, cliente_id, fecha). Solo se agregan filas. Se lee con GET `/historial?pedido_id=&antes_de=&limite=` (JWT, pagina por id)
+- TODO endpoint nuevo que modifique datos debe recibir `registrar=Depends(bitacora)` (`utils/bitacora.py`) y llamarlo ANTES de `db.commit()`: va en la misma transaccion, si el cambio falla no queda registrado. No es automatico
+- La descripcion guarda los nombres como texto a proposito (como se llamaban en ese momento)
+- Editar sin cambiar nada no registra (`diferencias()` compara; llamarlo antes de aplicar los cambios). La primera foto/comprobante tampoco: es parte de crear el articulo/pago
+- Mover entre pedidos deja una fila en cada pedido
+- Empieza vacio desde la migracion `8f6b3d4e5a7c`: lo anterior no se puede reconstruir
+- Self-check: `python -m tests.test_historial`
+
 ## Validacion y errores
 - Limites en `schemas.py` alineados con las columnas: `Nombre` (1-100, strip), `Articulo` (<=200), `Monto` (>0), `Importe` (>=0, precio/comision). Un texto mas largo que la columna antes daba 500
 - `main.py` convierte los 422 de Pydantic en `{"detail": "campo: mensaje"}` (texto en español): el frontend muestra `detail` tal cual si es string

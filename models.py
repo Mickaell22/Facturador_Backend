@@ -103,3 +103,15 @@ class Pago(Base):
     deleted_at = Column(DateTime(timezone=True), nullable=True)
 
     pedido_cliente = relationship("PedidoCliente", back_populates="pagos")
+
+
+class Cambio(Base):
+    """Historial de cambios (ver utils/bitacora.py). Solo se agregan filas."""
+    __tablename__ = "cambios"
+
+    id = Column(Integer, primary_key=True)
+    fecha = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    usuario = Column(String(255), nullable=False)
+    descripcion = Column(Text, nullable=False)
+    pedido_id = Column(Integer, ForeignKey("pedidos.id", ondelete="SET NULL"), nullable=True, index=True)
+    cliente_id = Column(Integer, ForeignKey("clientes.id", ondelete="SET NULL"), nullable=True)

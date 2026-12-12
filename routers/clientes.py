@@ -8,6 +8,7 @@ from typing import List
 from database import get_db
 from models import Cliente, ClienteAlias, Pedido, PedidoCliente
 from schemas import ClienteCreate, ClienteUpdate, ClienteOut, AliasBase
+from utils.bitacora import bitacora, diferencias, dinero, texto
 
 router = APIRouter(prefix="/clientes", tags=["clientes"])
 
@@ -43,7 +44,7 @@ def obtener_cliente(cliente_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("", response_model=ClienteOut, status_code=status.HTTP_201_CREATED)
-def crear_cliente(data: ClienteCreate, db: Session = Depends(get_db)):
+def crear_cliente(data: ClienteCreate, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     # nombre es UNIQUE en la BD aunque el cliente este borrado (soft delete):
     # si ya existio, se reactiva en vez de chocar con un 500.
     existente = db.query(Cliente).filter(Cliente.nombre == data.nombre).first()
@@ -58,6 +59,7 @@ def crear_cliente(data: ClienteCreate, db: Session = Depends(get_db)):
         cliente = Cliente(nombre=data.nombre, comision_por_item=data.comision_por_item)
         db.add(cliente)
     db.flush()
+    registrar(f"{'Reactivó' if existente else 'Creó'} al cliente {cliente.nombre}", cliente_id=cliente.id)
 
     for alias_str in (data.aliases or []):
         alias_str = alias_str.strip()
@@ -70,12 +72,18 @@ def crear_cliente(data: ClienteCreate, db: Session = Depends(get_db)):
 
 
 @router.put("/{cliente_id}", response_model=ClienteOut)
-def actualizar_cliente(cliente_id: int, data: ClienteUpdate, db: Session = Depends(get_db)):
+def actualizar_cliente(cliente_id: int, data: ClienteUpdate, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     cliente = db.query(Cliente).filter(
         Cliente.id == cliente_id, Cliente.deleted_at.is_(None)
     ).first()
     if not cliente:
         raise HTTPException(status_code=404, detail="Cliente no encontrado")
+
+    dif = diferencias(cliente, data.model_dump(exclude_none=True), {
+        "nombre": ("nombre", texto), "comision_por_item": ("comisión", dinero),
+    })
+    if dif:
+        registrar(f"Editó al cliente {cliente.nombre} ({dif})", cliente_id=cliente_id)
 
     if data.nombre is not None and data.nombre != cliente.nombre:
         ocupado = db.query(Cliente).filter(Cliente.nombre == data.nombre).first()
@@ -93,7 +101,7 @@ def actualizar_cliente(cliente_id: int, data: ClienteUpdate, db: Session = Depen
 
 
 @router.delete("/{cliente_id}", status_code=status.HTTP_204_NO_CONTENT)
-def eliminar_cliente(cliente_id: int, db: Session = Depends(get_db)):
+def eliminar_cliente(cliente_id: int, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     cliente = db.query(Cliente).filter(
         Cliente.id == cliente_id, Cliente.deleted_at.is_(None)
     ).first()
@@ -111,11 +119,12 @@ def eliminar_cliente(cliente_id: int, db: Session = Depends(get_db)):
         )
 
     cliente.deleted_at = datetime.now(timezone.utc)
+    registrar(f"Eliminó al cliente {cliente.nombre}", cliente_id=cliente_id)
     db.commit()
 
 
 @router.post("/{cliente_id}/aliases", response_model=ClienteOut)
-def agregar_alias(cliente_id: int, data: AliasBase, db: Session = Depends(get_db)):
+def agregar_alias(cliente_id: int, data: AliasBase, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     cliente = db.query(Cliente).filter(
         Cliente.id == cliente_id, Cliente.deleted_at.is_(None)
     ).first()
@@ -127,18 +136,20 @@ def agregar_alias(cliente_id: int, data: AliasBase, db: Session = Depends(get_db
         raise HTTPException(status_code=400, detail="Ese alias ya está en uso")
 
     db.add(ClienteAlias(cliente_id=cliente_id, alias=data.alias))
+    registrar(f"Agregó el alias «{data.alias}» a {cliente.nombre}", cliente_id=cliente_id)
     db.commit()
     db.refresh(cliente)
     return cliente
 
 
 @router.delete("/{cliente_id}/aliases/{alias_id}", status_code=status.HTTP_204_NO_CONTENT)
-def eliminar_alias(cliente_id: int, alias_id: int, db: Session = Depends(get_db)):
+def eliminar_alias(cliente_id: int, alias_id: int, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     alias = db.query(ClienteAlias).filter(
         ClienteAlias.id == alias_id,
         ClienteAlias.cliente_id == cliente_id,
     ).first()
     if not alias:
         raise HTTPException(status_code=404, detail="Alias no encontrado")
+    registrar(f"Quitó el alias «{alias.alias}» de {alias.cliente.nombre}", cliente_id=cliente_id)
     db.delete(alias)
     db.commit()

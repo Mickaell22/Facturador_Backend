@@ -5,7 +5,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from sqlalchemy.orm import Session
 
 from database import get_db
-from routers import clientes, export, items, pagos, pedidos, publico, stats
+from routers import clientes, export, historial, items, pagos, pedidos, publico, stats
 from routers.auth import get_current_user, router as auth_router
 from routers.publico import og_preview
 from utils.config import FRONTEND_URL
@@ -55,6 +55,7 @@ app.include_router(items.router, dependencies=_auth)
 app.include_router(pagos.router, dependencies=_auth)
 app.include_router(stats.router, dependencies=_auth)
 app.include_router(export.router, dependencies=_auth)
+app.include_router(historial.router, dependencies=_auth)
 
 
 @app.get("/")

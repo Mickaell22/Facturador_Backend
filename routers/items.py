@@ -8,6 +8,7 @@ from typing import List
 from database import get_db
 from models import Item, PedidoCliente
 from schemas import ItemCreate, ItemUpdate, ItemOut, MoverItemsRequest, CargarItemsRequest
+from utils.bitacora import bitacora, diferencias, dinero, lista_items, nombre_item, num_pedido, texto
 from utils.cloudinary_helper import leer_imagen, upload_image
 
 router = APIRouter(prefix="/pedido-clientes", tags=["items"])
@@ -45,20 +46,21 @@ def listar_items(pc_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/{pc_id}/items", response_model=ItemOut, status_code=status.HTTP_201_CREATED)
-def crear_item(pc_id: int, data: ItemCreate, db: Session = Depends(get_db)):
-    _get_pc(pc_id, db)
+def crear_item(pc_id: int, data: ItemCreate, db: Session = Depends(get_db), registrar=Depends(bitacora)):
+    pc = _get_pc(pc_id, db)
     item = Item(pedido_cliente_id=pc_id, **data.model_dump())
     db.add(item)
+    registrar(f"Agregó {nombre_item(item)} ({dinero(item.precio)}) a {pc.cliente.nombre}", pc.pedido_id, pc.cliente_id)
     db.commit()
     db.refresh(item)
     return item
 
 
 @router.post("/{pc_id}/items/lote", response_model=List[ItemOut], status_code=status.HTTP_201_CREATED)
-def cargar_items(pc_id: int, data: CargarItemsRequest, db: Session = Depends(get_db)):
+def cargar_items(pc_id: int, data: CargarItemsRequest, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     # Todo o nada: si un item falla no queda el carrito a medias. Se numeran al
     # final del cliente (el numero que venga en el body se ignora).
-    _get_pc(pc_id, db)
+    pc = _get_pc(pc_id, db)
     siguiente = (db.query(func.max(Item.numero)).filter(
         Item.pedido_cliente_id == pc_id,
         Item.deleted_at.is_(None),
@@ -68,6 +70,7 @@ def cargar_items(pc_id: int, data: CargarItemsRequest, db: Session = Depends(get
     for i, d in enumerate(data.items):
         items.append(Item(pedido_cliente_id=pc_id, **d.model_dump(exclude={"numero"}), numero=siguiente + i))
     db.add_all(items)
+    registrar(f"Cargó {lista_items(items)} a {pc.cliente.nombre}", pc.pedido_id, pc.cliente_id)
     db.commit()
     for item in items:
         db.refresh(item)
@@ -75,14 +78,14 @@ def cargar_items(pc_id: int, data: CargarItemsRequest, db: Session = Depends(get
 
 
 @router.post("/{pc_id}/items/mover")
-def mover_items(pc_id: int, data: MoverItemsRequest, db: Session = Depends(get_db)):
+def mover_items(pc_id: int, data: MoverItemsRequest, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     if not data.item_ids:
         raise HTTPException(status_code=400, detail="No se seleccionó ningún artículo")
     if data.destino_pc_id == pc_id:
         raise HTTPException(status_code=400, detail="El cliente destino debe ser distinto al de origen")
 
-    _get_pc(pc_id, db)
-    _get_pc(data.destino_pc_id, db)  # valida que el destino exista y esté activo
+    origen = _get_pc(pc_id, db)
+    destino = _get_pc(data.destino_pc_id, db)  # valida que el destino exista y esté activo
 
     ids = set(data.item_ids)
     items = db.query(Item).filter(
@@ -103,7 +106,19 @@ def mover_items(pc_id: int, data: MoverItemsRequest, db: Session = Depends(get_d
         Item.deleted_at.is_(None),
     ).scalar() or 0) + 1
 
-    for item in sorted(items, key=lambda i: (i.numero or 0, i.id)):
+    items.sort(key=lambda i: (i.numero or 0, i.id))
+    que = lista_items(items)  # antes de renumerar: cita el numero que tenian
+    if origen.pedido_id == destino.pedido_id:
+        registrar(f"Movió {que} de {origen.cliente.nombre} a {destino.cliente.nombre}",
+                  origen.pedido_id, origen.cliente_id)
+    else:
+        # Una fila en cada pedido: el historial de ambos debe mostrar el movimiento
+        registrar(f"Movió {que} de {origen.cliente.nombre} a {destino.cliente.nombre} (pedido {num_pedido(destino.pedido)})",
+                  origen.pedido_id, origen.cliente_id)
+        registrar(f"Recibió {que} para {destino.cliente.nombre} desde {origen.cliente.nombre} (pedido {num_pedido(origen.pedido)})",
+                  destino.pedido_id, destino.cliente_id)
+
+    for item in items:
         item.pedido_cliente_id = data.destino_pc_id
         item.numero = siguiente
         siguiente += 1
@@ -114,7 +129,7 @@ def mover_items(pc_id: int, data: MoverItemsRequest, db: Session = Depends(get_d
 
 
 @router.put("/{pc_id}/items/{item_id}", response_model=ItemOut)
-def actualizar_item(pc_id: int, item_id: int, data: ItemUpdate, db: Session = Depends(get_db)):
+def actualizar_item(pc_id: int, item_id: int, data: ItemUpdate, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     item = db.query(Item).filter(
         Item.id == item_id,
         Item.pedido_cliente_id == pc_id,
@@ -123,7 +138,17 @@ def actualizar_item(pc_id: int, item_id: int, data: ItemUpdate, db: Session = De
     if not item:
         raise HTTPException(status_code=404, detail="Item no encontrado")
 
-    for field, value in data.model_dump(exclude_unset=True).items():
+    cambios = data.model_dump(exclude_unset=True)
+    pc = item.pedido_cliente
+    de = f"{nombre_item(item)} de {pc.cliente.nombre}"
+    if cambios.get("activo") is not None and cambios["activo"] != item.activo:
+        registrar(f"{'Activó' if cambios['activo'] else 'Desactivó'} {de}", pc.pedido_id, pc.cliente_id)
+    dif = diferencias(item, cambios, {
+        "articulo": ("nombre", texto), "precio": ("precio", dinero), "link": ("link", texto),
+    })
+    if dif:
+        registrar(f"Editó {de} ({dif})", pc.pedido_id, pc.cliente_id)
+    for field, value in cambios.items():
         setattr(item, field, value)
 
     db.commit()
@@ -132,7 +157,7 @@ def actualizar_item(pc_id: int, item_id: int, data: ItemUpdate, db: Session = De
 
 
 @router.delete("/{pc_id}/items/{item_id}", status_code=status.HTTP_204_NO_CONTENT)
-def eliminar_item(pc_id: int, item_id: int, db: Session = Depends(get_db)):
+def eliminar_item(pc_id: int, item_id: int, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     item = db.query(Item).filter(
         Item.id == item_id,
         Item.pedido_cliente_id == pc_id,
@@ -141,12 +166,14 @@ def eliminar_item(pc_id: int, item_id: int, db: Session = Depends(get_db)):
     if not item:
         raise HTTPException(status_code=404, detail="Item no encontrado")
     item.deleted_at = datetime.now(timezone.utc)
+    pc = item.pedido_cliente
+    registrar(f"Eliminó {nombre_item(item)} ({dinero(item.precio)}) de {pc.cliente.nombre}", pc.pedido_id, pc.cliente_id)
     _renumerar(pc_id, db)
     db.commit()
 
 
 @router.delete("/{pc_id}/items/{item_id}/imagen", response_model=ItemOut)
-def eliminar_imagen_item(pc_id: int, item_id: int, db: Session = Depends(get_db)):
+def eliminar_imagen_item(pc_id: int, item_id: int, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     item = db.query(Item).filter(
         Item.id == item_id,
         Item.pedido_cliente_id == pc_id,
@@ -155,6 +182,8 @@ def eliminar_imagen_item(pc_id: int, item_id: int, db: Session = Depends(get_db)
     if not item:
         raise HTTPException(status_code=404, detail="Item no encontrado")
     item.imagen_url = None
+    pc = item.pedido_cliente
+    registrar(f"Quitó la foto de {nombre_item(item)} de {pc.cliente.nombre}", pc.pedido_id, pc.cliente_id)
     db.commit()
     db.refresh(item)
     return item
@@ -166,6 +195,7 @@ async def subir_imagen_item(
     item_id: int,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
+    registrar=Depends(bitacora),
 ):
     item = db.query(Item).filter(
         Item.id == item_id,
@@ -177,6 +207,11 @@ async def subir_imagen_item(
 
     content = await leer_imagen(file)
     url = upload_image(content, folder="facturador/productos")
+    # La primera foto no se registra: es parte de agregar el articulo, y en
+    # Cargar carrito meteria una fila por foto
+    if item.imagen_url:
+        pc = item.pedido_cliente
+        registrar(f"Cambió la foto de {nombre_item(item)} de {pc.cliente.nombre}", pc.pedido_id, pc.cliente_id)
     item.imagen_url = url
     db.commit()
     db.refresh(item)

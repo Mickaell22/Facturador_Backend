@@ -154,3 +154,13 @@ class PedidoListOut(BaseModel):
     total_por_cobrar: Decimal = Decimal("0")
     total_cobrado: Decimal = Decimal("0")
     model_config = {"from_attributes": True}
+
+
+# ── Historial de cambios ───────────────────────────────
+class CambioOut(BaseModel):
+    id: int
+    fecha: datetime
+    usuario: str
+    descripcion: str
+    pedido_id: Optional[int]
+    model_config = {"from_attributes": True}

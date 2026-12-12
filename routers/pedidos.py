@@ -8,6 +8,7 @@ from decimal import Decimal
 from database import get_db
 from models import Pedido, PedidoCliente, Cliente
 from schemas import PedidoCreate, PedidoUpdate, PedidoOut, PedidoListOut, PedidoClienteOut, PedidoClienteComisionUpdate, MoverClienteRequest
+from utils.bitacora import bitacora, diferencias, dinero, num_pedido, texto
 from utils.facturacion import items_a_facturar
 
 router = APIRouter(prefix="/pedidos", tags=["pedidos"])
@@ -119,9 +120,11 @@ def obtener_pedido(pedido_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("", response_model=PedidoOut, status_code=status.HTTP_201_CREATED)
-def crear_pedido(data: PedidoCreate, db: Session = Depends(get_db)):
+def crear_pedido(data: PedidoCreate, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     pedido = Pedido(numero=data.numero, fecha=data.fecha, notas=data.notas)
     db.add(pedido)
+    db.flush()  # asigna el id
+    registrar(f"Creó el pedido {num_pedido(pedido)}", pedido.id)
     db.commit()
     db.refresh(pedido)
     return PedidoOut(
@@ -135,7 +138,7 @@ def crear_pedido(data: PedidoCreate, db: Session = Depends(get_db)):
 
 
 @router.put("/{pedido_id}", response_model=PedidoOut)
-def actualizar_pedido(pedido_id: int, data: PedidoUpdate, db: Session = Depends(get_db)):
+def actualizar_pedido(pedido_id: int, data: PedidoUpdate, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     pedido = db.query(Pedido).filter(
         Pedido.id == pedido_id, Pedido.deleted_at.is_(None)
     ).first()
@@ -148,6 +151,12 @@ def actualizar_pedido(pedido_id: int, data: PedidoUpdate, db: Session = Depends(
     if "fecha" in cambios and cambios["fecha"] is None:
         # fecha es obligatoria: no permitir nulearla
         del cambios["fecha"]
+    etiqueta = num_pedido(pedido)
+    dif = diferencias(pedido, cambios, {
+        "numero": ("número", texto), "fecha": ("fecha", texto), "notas": ("notas", texto),
+    })
+    if dif:
+        registrar(f"Editó el pedido {etiqueta} ({dif})", pedido_id)
     for campo, valor in cambios.items():
         setattr(pedido, campo, valor)
 
@@ -157,7 +166,7 @@ def actualizar_pedido(pedido_id: int, data: PedidoUpdate, db: Session = Depends(
 
 
 @router.delete("/{pedido_id}", status_code=status.HTTP_204_NO_CONTENT)
-def eliminar_pedido(pedido_id: int, db: Session = Depends(get_db)):
+def eliminar_pedido(pedido_id: int, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     pedido = db.query(Pedido).filter(
         Pedido.id == pedido_id, Pedido.deleted_at.is_(None)
     ).first()
@@ -165,6 +174,7 @@ def eliminar_pedido(pedido_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Pedido no encontrado")
     now = datetime.now(timezone.utc)
     pedido.deleted_at = now
+    registrar(f"Eliminó el pedido {num_pedido(pedido)}", pedido_id)
     # Marcar en cascada pedido_clientes, items y pagos
     for pc in pedido.pedido_clientes:
         if pc.deleted_at is None:
@@ -179,7 +189,7 @@ def eliminar_pedido(pedido_id: int, db: Session = Depends(get_db)):
 
 
 @router.post("/{pedido_id}/clientes/{cliente_id}", response_model=PedidoClienteOut, status_code=status.HTTP_201_CREATED)
-def agregar_cliente_a_pedido(pedido_id: int, cliente_id: int, db: Session = Depends(get_db)):
+def agregar_cliente_a_pedido(pedido_id: int, cliente_id: int, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     pedido = db.query(Pedido).filter(
         Pedido.id == pedido_id, Pedido.deleted_at.is_(None)
     ).first()
@@ -206,13 +216,14 @@ def agregar_cliente_a_pedido(pedido_id: int, cliente_id: int, db: Session = Depe
         comision_por_item=cliente.comision_por_item,
     )
     db.add(pc)
+    registrar(f"Agregó a {cliente.nombre} al pedido {num_pedido(pedido)}", pedido_id, cliente_id)
     db.commit()
     db.refresh(pc)
     return calcular_totales(pc)
 
 
 @router.patch("/{pedido_id}/clientes/{cliente_id}/comision", response_model=PedidoClienteOut)
-def actualizar_comision(pedido_id: int, cliente_id: int, data: PedidoClienteComisionUpdate, db: Session = Depends(get_db)):
+def actualizar_comision(pedido_id: int, cliente_id: int, data: PedidoClienteComisionUpdate, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     pc = db.query(PedidoCliente).filter(
         PedidoCliente.pedido_id == pedido_id,
         PedidoCliente.cliente_id == cliente_id,
@@ -220,6 +231,9 @@ def actualizar_comision(pedido_id: int, cliente_id: int, data: PedidoClienteComi
     ).first()
     if not pc:
         raise HTTPException(status_code=404, detail="Relacion no encontrada")
+    dif = diferencias(pc, data.model_dump(), {"comision_por_item": ("comisión", dinero)})
+    if dif:
+        registrar(f"Cambió la comisión de {pc.cliente.nombre} ({dif})", pedido_id, cliente_id)
     pc.comision_por_item = data.comision_por_item
     db.commit()
     db.refresh(pc)
@@ -227,7 +241,7 @@ def actualizar_comision(pedido_id: int, cliente_id: int, data: PedidoClienteComi
 
 
 @router.delete("/{pedido_id}/clientes/{cliente_id}", status_code=status.HTTP_204_NO_CONTENT)
-def quitar_cliente_de_pedido(pedido_id: int, cliente_id: int, db: Session = Depends(get_db)):
+def quitar_cliente_de_pedido(pedido_id: int, cliente_id: int, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     pc = db.query(PedidoCliente).filter(
         PedidoCliente.pedido_id == pedido_id,
         PedidoCliente.cliente_id == cliente_id,
@@ -235,6 +249,7 @@ def quitar_cliente_de_pedido(pedido_id: int, cliente_id: int, db: Session = Depe
     ).first()
     if not pc:
         raise HTTPException(status_code=404, detail="Relación no encontrada")
+    registrar(f"Quitó a {pc.cliente.nombre} del pedido {num_pedido(pc.pedido)}", pedido_id, cliente_id)
     now = datetime.now(timezone.utc)
     pc.deleted_at = now
     for item in pc.items:
@@ -247,7 +262,7 @@ def quitar_cliente_de_pedido(pedido_id: int, cliente_id: int, db: Session = Depe
 
 
 @router.post("/{pedido_id}/clientes/{cliente_id}/mover", response_model=PedidoClienteOut)
-def mover_cliente_a_pedido(pedido_id: int, cliente_id: int, data: MoverClienteRequest, db: Session = Depends(get_db)):
+def mover_cliente_a_pedido(pedido_id: int, cliente_id: int, data: MoverClienteRequest, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     if data.destino_pedido_id == pedido_id:
         raise HTTPException(status_code=400, detail="El pedido destino debe ser diferente al actual")
 
@@ -303,6 +318,10 @@ def mover_cliente_a_pedido(pedido_id: int, cliente_id: int, data: MoverClienteRe
             pago.pedido_cliente = pc_nuevo
 
     pc_origen.deleted_at = datetime.now(timezone.utc)
+    # Una fila en cada pedido: el historial de ambos debe mostrar el movimiento
+    nombre, origen, destino = pc_origen.cliente.nombre, num_pedido(pc_origen.pedido), num_pedido(pedido_destino)
+    registrar(f"Movió a {nombre} al pedido {destino}", pedido_id, cliente_id)
+    registrar(f"Recibió a {nombre} desde el pedido {origen}", pedido_destino.id, cliente_id)
     db.commit()
 
     pc_nuevo = (
