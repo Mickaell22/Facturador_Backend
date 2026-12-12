@@ -114,6 +114,8 @@ def obtener_pedido(pedido_id: int, db: Session = Depends(get_db)):
         numero=pedido.numero,
         fecha=pedido.fecha,
         notas=pedido.notas,
+        fecha_envio=pedido.fecha_envio,
+        fecha_llegada=pedido.fecha_llegada,
         created_at=pedido.created_at,
         clientes=clientes_out,
     )
@@ -151,9 +153,14 @@ def actualizar_pedido(pedido_id: int, data: PedidoUpdate, db: Session = Depends(
     if "fecha" in cambios and cambios["fecha"] is None:
         # fecha es obligatoria: no permitir nulearla
         del cambios["fecha"]
+    envio = cambios.get("fecha_envio", pedido.fecha_envio)
+    llegada = cambios.get("fecha_llegada", pedido.fecha_llegada)
+    if envio and llegada and llegada < envio:
+        raise HTTPException(status_code=400, detail="La fecha de llegada no puede ser anterior a la de envío")
     etiqueta = num_pedido(pedido)
     dif = diferencias(pedido, cambios, {
         "numero": ("número", texto), "fecha": ("fecha", texto), "notas": ("notas", texto),
+        "fecha_envio": ("enviado", texto), "fecha_llegada": ("llegó", texto),
     })
     if dif:
         registrar(f"Editó el pedido {etiqueta} ({dif})", pedido_id)

@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, contains_eager, selectinload
 from database import get_db
 from models import Cliente, Pedido, PedidoCliente
 from utils.facturacion import items_a_facturar
+from utils.morosidad import calcular_riesgo, cobro_pendiente, hoy_local
 
 router = APIRouter(prefix="/stats", tags=["stats"])
 
@@ -62,6 +63,46 @@ def dashboard_stats(db: Session = Depends(get_db)):
         "total_items": total_items,
         "total_general": float(total_general),
     }
+
+
+@router.get("/cobros")
+def cobros_pendientes(db: Session = Depends(get_db)):
+    """A quien cobrar: primero los mas atrasados, luego lo que llego hoy y al
+    final los pedidos enviados sin el anticipo completo."""
+    hoy = hoy_local()
+    pcs = (
+        db.query(PedidoCliente)
+        .join(PedidoCliente.pedido)
+        .options(
+            contains_eager(PedidoCliente.pedido),
+            selectinload(PedidoCliente.cliente),
+            selectinload(PedidoCliente.items),
+            selectinload(PedidoCliente.pagos),
+        )
+        .filter(PedidoCliente.deleted_at.is_(None), Pedido.deleted_at.is_(None))
+        .all()
+    )
+    por_cliente: dict[int, list[PedidoCliente]] = {}
+    for pc in pcs:
+        por_cliente.setdefault(pc.cliente_id, []).append(pc)
+
+    cobros = []
+    for pc in pcs:
+        cobro = cobro_pendiente(pc, hoy)
+        if cobro:
+            cobros.append({
+                **cobro,
+                "monto": float(cobro["monto"]),
+                "pedido_cliente_id": pc.id,
+                "pedido_id": pc.pedido_id,
+                "pedido_numero": pc.pedido.numero,
+                "cliente_id": pc.cliente_id,
+                "cliente_nombre": pc.cliente.nombre,
+                "riesgo": calcular_riesgo(por_cliente[pc.cliente_id], hoy),
+            })
+    orden = {"atrasado": 0, "llego_hoy": 1, "anticipo": 2}
+    cobros.sort(key=lambda c: (orden[c["tipo"]], -c["dias"], -c["monto"]))
+    return cobros
 
 
 @router.get("/clientes/{cliente_id}")
@@ -155,6 +196,7 @@ def historial_cliente(cliente_id: int, db: Session = Depends(get_db)):
             "total_pendiente": float(total_pendiente_global),
             "total_transacciones": len(transacciones),
         },
+        "riesgo": calcular_riesgo([pc for pc in pedido_clientes if pc.pedido.deleted_at is None], hoy_local()),
         "historial": historial,
         "transacciones": transacciones,
     }

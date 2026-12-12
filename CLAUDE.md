@@ -173,6 +173,15 @@ En Railway las migraciones las corre el Deploy Command (`alembic upgrade head`),
 - Empieza vacio desde la migracion `8f6b3d4e5a7c`: lo anterior no se puede reconstruir
 - Self-check: `python -m tests.test_historial`
 
+## Cobros y morosidad
+- Regla del negocio: 50% antes de mandar el pedido y 100% cuando llega (se paga completo antes de entregar). El atraso cuenta desde el dia siguiente a `pedidos.fecha_llegada`
+- Toda la logica y los umbrales viven en `utils/morosidad.py`. GET `/stats/cobros` = a quien cobrar; `/stats/clientes/{id}` trae `riesgo` (`nivel` + `motivo`)
+- Son reglas, no un modelo entrenado: hay muy pocos pedidos por cliente. Con menos de 3 pedidos llegados responde `sin_historial` en vez de opinar
+- Pedidos sin `fecha_llegada` no cuentan (ni a favor ni en contra): los anteriores a dic-2026 no la tienen salvo que se marque a mano
+- El dia de pago es `pagos.fecha` (cuando se registro en la app), convertido a hora de Ecuador. Un pago registrado dias despues de recibido cuenta como tardio
+- `riesgo` es interno: NUNCA exponerlo en `publico.py`
+- Self-check: `python -m tests.test_morosidad`
+
 ## Validacion y errores
 - Limites en `schemas.py` alineados con las columnas: `Nombre` (1-100, strip), `Articulo` (<=200), `Monto` (>0), `Importe` (>=0, precio/comision). Un texto mas largo que la columna antes daba 500
 - `main.py` convierte los 422 de Pydantic en `{"detail": "campo: mensaje"}` (texto en español): el frontend muestra `detail` tal cual si es string

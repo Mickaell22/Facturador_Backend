@@ -35,6 +35,9 @@ class Pedido(Base):
     id = Column(Integer, primary_key=True, index=True)
     numero = Column(Integer, nullable=True)
     fecha = Column(Date, nullable=False)
+    # Marcan cuando se debe pagar (ver utils/morosidad.py). NULL = aun no pasa
+    fecha_envio = Column(Date, nullable=True)
+    fecha_llegada = Column(Date, nullable=True)
     notas = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     deleted_at = Column(DateTime(timezone=True), nullable=True)

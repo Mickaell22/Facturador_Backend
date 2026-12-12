@@ -132,12 +132,16 @@ class PedidoUpdate(BaseModel):
     numero: Optional[int] = None
     fecha: Optional[date] = None
     notas: Optional[str] = None
+    fecha_envio: Optional[date] = None
+    fecha_llegada: Optional[date] = None
 
 class PedidoOut(BaseModel):
     id: int
     numero: Optional[int]
     fecha: date
     notas: Optional[str]
+    fecha_envio: Optional[date] = None
+    fecha_llegada: Optional[date] = None
     created_at: datetime
     clientes: List[PedidoClienteOut] = []
     model_config = {"from_attributes": True}
