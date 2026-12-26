@@ -124,7 +124,7 @@ alembic revision --autogenerate -m "descripcion"
 alembic upgrade head
 ```
 
-En Railway las migraciones las corre el Deploy Command (`alembic upgrade head`), no el Procfile. El `create_all` fue eliminado de main.py — Alembic es la unica fuente de verdad del schema.
+En Railway las migraciones las corre el Deploy Command (`alembic upgrade head`), no el Procfile. `alembic/env.py` reintenta la conexion unos 30 s: la base serverless puede estar dormida y rechazar la primera. El `create_all` fue eliminado de main.py — Alembic es la unica fuente de verdad del schema.
 
 ## Soft delete
 - Las tablas clientes, pedidos, pedido_clientes, items y pagos tienen columna `deleted_at TIMESTAMP`

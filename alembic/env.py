@@ -1,7 +1,9 @@
 import os
+import time
 from logging.config import fileConfig
 
 from sqlalchemy import engine_from_config, pool
+from sqlalchemy.exc import OperationalError
 from alembic import context
 from dotenv import load_dotenv
 
@@ -34,13 +36,26 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def conectar(engine, intentos=10, espera=3):
+    """La base de Railway se duerme sin uso y rechaza la conexion mientras
+    despierta: sin reintentar, el despliegue fallaba (dic-2026)."""
+    for i in range(1, intentos + 1):
+        try:
+            return engine.connect()
+        except OperationalError:
+            if i == intentos:
+                raise
+            print(f"Base no disponible, reintento {i} de {intentos - 1} en {espera} s", flush=True)
+            time.sleep(espera)
+
+
 def run_migrations_online() -> None:
     connectable = engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
     )
-    with connectable.connect() as connection:
+    with conectar(connectable) as connection:
         context.configure(connection=connection, target_metadata=target_metadata)
         with context.begin_transaction():
             context.run_migrations()
