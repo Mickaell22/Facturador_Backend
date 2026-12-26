@@ -159,7 +159,7 @@ En Railway las migraciones las corre el Deploy Command (`alembic upgrade head`),
 - `Item.numero` se mantiene seguido 1..n por pedido-cliente: `_renumerar()` en `routers/items.py` corre al borrar un item y en el origen al moverlos (incluye inactivos, orden `numero, id`). Antes quedaban huecos (#01, #03...) en factura/Excel
 - La migracion `7e5a2c3d4f6b` corrigio los datos viejos (no tiene downgrade: los numeros con huecos no se guardan)
 - `get_db` usa `autoflush=False`: por eso `_renumerar` hace `db.flush()` antes de consultar
-- La carga en lote ignora el `numero` del body y numera al final del cliente
+- Crear (uno o en lote) ignora el `numero` del body y numera al final del cliente: con dos pestañas abiertas el numero del front se repetia
 - `Pedido.pedido_clientes` / `Cliente.pedido_clientes` ordenan por id y `PedidoCliente.pagos` por (fecha, id), por la misma razon.
 - `PedidoCliente.items` tiene `order_by` (numero, id) en models.py. Sin el, Postgres devuelve el orden fisico de las filas, que cambia tras un UPDATE (renumerar) y desordenaba factura/Excel. No hace falta ordenar a mano en los routers
 - Self-check: `python -m tests.test_items_lote` (SQLite en memoria, salta auth; necesita las dependencias instaladas)
@@ -173,12 +173,21 @@ En Railway las migraciones las corre el Deploy Command (`alembic upgrade head`),
 - Empieza vacio desde la migracion `8f6b3d4e5a7c`: lo anterior no se puede reconstruir
 - Self-check: `python -m tests.test_historial`
 
+## Registrar pagos
+- `clave` (UNIQUE, la genera el front por intento): si el pago se guardo pero se perdio la respuesta, el reintento devuelve el mismo pago en vez de duplicarlo. Con otro monto responde 400
+- Con `permitir_exceso: false` responde 409 si el pago supera el saldo; el front pregunta y reenvia con `true`. Pagar de mas esta permitido (anticipos), pero nunca sin avisar
+- `_get_pc(..., bloquear=True)` toma la fila (`FOR UPDATE`) para que dos envios simultaneos no lean el mismo saldo ni el mismo numero de articulo
+- Self-check: `python -m tests.test_simulacion` (pagos, numeros de pedido, clientes repetidos)
+
+## Numero de pedido
+- En blanco se asigna el mayor + 1; repetido da 400 (crear y editar). Se compara `coalesce(numero, id)` porque los pedidos sin numero muestran su id. El de un pedido eliminado queda libre
+
 ## Cobros y morosidad
 - Regla del negocio: 50% antes de mandar el pedido y 100% cuando llega (se paga completo antes de entregar). El atraso cuenta desde el dia siguiente a `pedidos.fecha_llegada`
 - Toda la logica y los umbrales viven en `utils/morosidad.py`. GET `/stats/cobros` = a quien cobrar; `/stats/clientes/{id}` trae `riesgo` (`nivel` + `motivo`)
 - Son reglas, no un modelo entrenado: hay muy pocos pedidos por cliente. Con menos de 3 pedidos llegados responde `sin_historial` en vez de opinar
 - Pedidos sin `fecha_llegada` no cuentan (ni a favor ni en contra): los anteriores a dic-2026 no la tienen salvo que se marque a mano
-- El dia de pago es `pagos.fecha` (cuando se registro en la app), convertido a hora de Ecuador. Un pago registrado dias despues de recibido cuenta como tardio
+- El dia de pago es `pagos.fecha` convertido a hora de Ecuador. Al registrar se puede mandar `fecha` (dia real, no futuro): se guarda a mediodia de Ecuador, asi que la hora no significa nada y en pantalla solo se muestra el dia. Los pagos anteriores a dic-2026 tienen la fecha en que se anotaron
 - `riesgo` es interno: NUNCA exponerlo en `publico.py`
 - Self-check: `python -m tests.test_morosidad`
 
@@ -187,7 +196,7 @@ En Railway las migraciones las corre el Deploy Command (`alembic upgrade head`),
 - `main.py` convierte los 422 de Pydantic en `{"detail": "campo: mensaje"}` (texto en español): el frontend muestra `detail` tal cual si es string
 - Los 500 no previstos salen de `error_interno` (`main.py`) con las cabeceras CORS puestas a mano: ese handler corre por fuera de `CORSMiddleware`, y sin ellas el frontend mostraba "Sin conexión" ante cualquier fallo del servidor. No lleva `detail` a proposito, para que el front use el mensaje de cada accion. Self-check: `python -m tests.test_error_500`
 - Subidas (`utils/cloudinary_helper.leer_imagen`): solo `image/*` (415) y maximo 10 MB (413)
-- `clientes.nombre` es UNIQUE global aunque haya soft delete: crear un cliente con el nombre de uno eliminado lo **reactiva**; renombrar a un nombre ocupado da 400
+- `clientes.nombre` es UNIQUE global aunque haya soft delete: crear un cliente con el nombre de uno eliminado lo **reactiva**; renombrar a un nombre ocupado da 400. `_buscar_por_nombre` ignora mayusculas y espacios de mas ("nicol" = "Nicol"); los acentos si distinguen
 - `ClienteOut.total_pedidos` se rellena solo en el listado (atributo transitorio); en los demas endpoints vale 0
 
 ## Estadisticas

@@ -14,13 +14,21 @@ from utils.cloudinary_helper import leer_imagen, upload_image
 router = APIRouter(prefix="/pedido-clientes", tags=["items"])
 
 
-def _get_pc(pc_id: int, db: Session) -> PedidoCliente:
-    pc = db.query(PedidoCliente).filter(
+def _get_pc(pc_id: int, db: Session, bloquear: bool = False) -> PedidoCliente:
+    q = db.query(PedidoCliente).filter(
         PedidoCliente.id == pc_id, PedidoCliente.deleted_at.is_(None)
-    ).first()
+    )
+    pc = (q.with_for_update() if bloquear else q).first()
     if not pc:
         raise HTTPException(status_code=404, detail="Relación pedido-cliente no encontrada")
     return pc
+
+
+def _siguiente_numero(pc_id: int, db: Session) -> int:
+    return (db.query(func.max(Item.numero)).filter(
+        Item.pedido_cliente_id == pc_id,
+        Item.deleted_at.is_(None),
+    ).scalar() or 0) + 1
 
 
 def _renumerar(pc_id: int, db: Session) -> None:
@@ -47,8 +55,9 @@ def listar_items(pc_id: int, db: Session = Depends(get_db)):
 
 @router.post("/{pc_id}/items", response_model=ItemOut, status_code=status.HTTP_201_CREATED)
 def crear_item(pc_id: int, data: ItemCreate, db: Session = Depends(get_db), registrar=Depends(bitacora)):
-    pc = _get_pc(pc_id, db)
-    item = Item(pedido_cliente_id=pc_id, **data.model_dump())
+    # Se numera aqui y no en el front: con dos pestañas abiertas se repetia
+    pc = _get_pc(pc_id, db, bloquear=True)
+    item = Item(pedido_cliente_id=pc_id, **data.model_dump(exclude={"numero"}), numero=_siguiente_numero(pc_id, db))
     db.add(item)
     registrar(f"Agregó {nombre_item(item)} ({dinero(item.precio)}) a {pc.cliente.nombre}", pc.pedido_id, pc.cliente_id)
     db.commit()
@@ -60,11 +69,8 @@ def crear_item(pc_id: int, data: ItemCreate, db: Session = Depends(get_db), regi
 def cargar_items(pc_id: int, data: CargarItemsRequest, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     # Todo o nada: si un item falla no queda el carrito a medias. Se numeran al
     # final del cliente (el numero que venga en el body se ignora).
-    pc = _get_pc(pc_id, db)
-    siguiente = (db.query(func.max(Item.numero)).filter(
-        Item.pedido_cliente_id == pc_id,
-        Item.deleted_at.is_(None),
-    ).scalar() or 0) + 1
+    pc = _get_pc(pc_id, db, bloquear=True)
+    siguiente = _siguiente_numero(pc_id, db)
 
     items = []
     for i, d in enumerate(data.items):
@@ -101,10 +107,7 @@ def mover_items(pc_id: int, data: MoverItemsRequest, db: Session = Depends(get_d
 
     # Renumerar los movidos para que queden al final del cliente destino,
     # evitando colisiones de Item.numero dentro del PedidoCliente destino.
-    siguiente = (db.query(func.max(Item.numero)).filter(
-        Item.pedido_cliente_id == data.destino_pc_id,
-        Item.deleted_at.is_(None),
-    ).scalar() or 0) + 1
+    siguiente = _siguiente_numero(data.destino_pc_id, db)
 
     items.sort(key=lambda i: (i.numero or 0, i.id))
     que = lista_items(items)  # antes de renumerar: cita el numero que tenian

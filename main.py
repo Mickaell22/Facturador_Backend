@@ -23,6 +23,7 @@ app.add_middleware(
 _MENSAJES_422 = {
     "greater_than": "debe ser mayor que {gt}",
     "greater_than_equal": "no puede ser negativo",
+    "less_than_equal": "no puede ser mayor que {le}",
     "string_too_short": "no puede estar vacío",
     "string_too_long": "es demasiado largo (máximo {max_length} caracteres)",
     "decimal_max_places": "admite como máximo 2 decimales",

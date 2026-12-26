@@ -10,6 +10,7 @@ Articulo = Annotated[str, StringConstraints(strip_whitespace=True, max_length=20
 TipoPago = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=50)]
 Monto = Annotated[Decimal, Field(gt=0, max_digits=10, decimal_places=2)]
 Importe = Annotated[Decimal, Field(ge=0, max_digits=10, decimal_places=2)]
+NumeroPedido = Annotated[int, Field(gt=0, le=999999)]
 
 
 # ── Alias ──────────────────────────────────────────────
@@ -75,6 +76,12 @@ class PagoCreate(BaseModel):
     monto: Monto
     tipo: Optional[TipoPago] = "transferencia"
     notas: Optional[str] = None
+    # Dia en que el cliente pago. Sin fecha (o con la de hoy) es "ahora"
+    fecha: Optional[date] = None
+    # Identifica el intento: reintentar con la misma clave no crea otro pago
+    clave: Optional[Annotated[str, StringConstraints(min_length=1, max_length=36)]] = None
+    # False: responde 409 si el pago supera el saldo, para que el front pregunte
+    permitir_exceso: bool = True
 
 class PagoOut(BaseModel):
     id: int
@@ -124,12 +131,12 @@ class PedidoClienteOut(BaseModel):
 
 # ── Pedido ─────────────────────────────────────────────
 class PedidoCreate(BaseModel):
-    numero: Optional[int] = None
+    numero: Optional[NumeroPedido] = None
     fecha: date
     notas: Optional[str] = None
 
 class PedidoUpdate(BaseModel):
-    numero: Optional[int] = None
+    numero: Optional[NumeroPedido] = None
     fecha: Optional[date] = None
     notas: Optional[str] = None
     fecha_envio: Optional[date] = None

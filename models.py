@@ -103,6 +103,8 @@ class Pago(Base):
     comprobante_url = Column(Text, nullable=True)
     fecha = Column(DateTime(timezone=True), server_default=func.now())
     notas = Column(Text, nullable=True)
+    # La manda el front, una por intento de pago: evita duplicarlo al reintentar
+    clave = Column(String(36), unique=True, nullable=True)
     deleted_at = Column(DateTime(timezone=True), nullable=True)
 
     pedido_cliente = relationship("PedidoCliente", back_populates="pagos")

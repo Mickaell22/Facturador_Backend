@@ -13,6 +13,15 @@ from utils.bitacora import bitacora, diferencias, dinero, texto
 router = APIRouter(prefix="/clientes", tags=["clientes"])
 
 
+def _buscar_por_nombre(nombre: str, db: Session) -> Cliente | None:
+    """Cliente con ese nombre sin distinguir mayusculas ni espacios de mas
+    ("nicol" = "Nicol"). Si hay varios: primero uno vigente, luego el identico."""
+    clave = lambda s: " ".join(s.casefold().split())
+    # ponytail: recorre todos los nombres (son decenas); con miles, indice sobre lower(nombre)
+    iguales = [c for c in db.query(Cliente).all() if clave(c.nombre) == clave(nombre)]
+    return min(iguales, key=lambda c: (c.deleted_at is not None, c.nombre != nombre), default=None)
+
+
 @router.get("", response_model=List[ClienteOut])
 def listar_clientes(db: Session = Depends(get_db)):
     clientes = (
@@ -47,13 +56,14 @@ def obtener_cliente(cliente_id: int, db: Session = Depends(get_db)):
 def crear_cliente(data: ClienteCreate, db: Session = Depends(get_db), registrar=Depends(bitacora)):
     # nombre es UNIQUE en la BD aunque el cliente este borrado (soft delete):
     # si ya existio, se reactiva en vez de chocar con un 500.
-    existente = db.query(Cliente).filter(Cliente.nombre == data.nombre).first()
+    existente = _buscar_por_nombre(data.nombre, db)
     if existente and existente.deleted_at is None:
-        raise HTTPException(status_code=400, detail="Ya existe un cliente con ese nombre")
+        raise HTTPException(status_code=400, detail=f"Ya existe el cliente {existente.nombre}")
 
     if existente:
         cliente = existente
         cliente.deleted_at = None
+        cliente.nombre = data.nombre
         cliente.comision_por_item = data.comision_por_item
     else:
         cliente = Cliente(nombre=data.nombre, comision_por_item=data.comision_por_item)
@@ -86,9 +96,10 @@ def actualizar_cliente(cliente_id: int, data: ClienteUpdate, db: Session = Depen
         registrar(f"Editó al cliente {cliente.nombre} ({dif})", cliente_id=cliente_id)
 
     if data.nombre is not None and data.nombre != cliente.nombre:
-        ocupado = db.query(Cliente).filter(Cliente.nombre == data.nombre).first()
-        if ocupado:
-            detalle = "Ya existe un cliente con ese nombre" if ocupado.deleted_at is None \
+        ocupado = _buscar_por_nombre(data.nombre, db)
+        # Corregir solo las mayusculas de su propio nombre si se permite
+        if ocupado and ocupado.id != cliente_id:
+            detalle = f"Ya existe el cliente {ocupado.nombre}" if ocupado.deleted_at is None \
                 else "Ese nombre lo usa un cliente eliminado; créalo de nuevo para reactivarlo"
             raise HTTPException(status_code=400, detail=detalle)
         cliente.nombre = data.nombre

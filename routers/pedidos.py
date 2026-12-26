@@ -1,6 +1,7 @@
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload, selectinload
 from typing import List
 from decimal import Decimal
@@ -121,9 +122,25 @@ def obtener_pedido(pedido_id: int, db: Session = Depends(get_db)):
     )
 
 
+# El numero que se ve: los pedidos viejos sin numero muestran su id
+_NUMERO_VISIBLE = func.coalesce(Pedido.numero, Pedido.id)
+
+
+def _numero_libre(numero: int | None, db: Session, pedido_id: int | None = None) -> int:
+    """El numero pedido, si nadie mas lo usa; en blanco, el que sigue al mayor.
+    ponytail: sin indice unico en la BD, dos altas en el mismo instante podrian
+    repetirlo; si algun dia hay varios usuarios, agregarlo."""
+    otros = db.query(Pedido).filter(Pedido.deleted_at.is_(None), Pedido.id != (pedido_id or 0))
+    if numero is None:
+        return (otros.with_entities(func.max(_NUMERO_VISIBLE)).scalar() or 0) + 1
+    if otros.filter(_NUMERO_VISIBLE == numero).first():
+        raise HTTPException(status_code=400, detail=f"Ya existe el pedido #{numero:03d}")
+    return numero
+
+
 @router.post("", response_model=PedidoOut, status_code=status.HTTP_201_CREATED)
 def crear_pedido(data: PedidoCreate, db: Session = Depends(get_db), registrar=Depends(bitacora)):
-    pedido = Pedido(numero=data.numero, fecha=data.fecha, notas=data.notas)
+    pedido = Pedido(numero=_numero_libre(data.numero, db), fecha=data.fecha, notas=data.notas)
     db.add(pedido)
     db.flush()  # asigna el id
     registrar(f"Creó el pedido {num_pedido(pedido)}", pedido.id)
@@ -148,11 +165,14 @@ def actualizar_pedido(pedido_id: int, data: PedidoUpdate, db: Session = Depends(
         raise HTTPException(status_code=404, detail="Pedido no encontrado")
 
     # exclude_unset distingue "campo no enviado" de "campo enviado como null".
-    # Esto permite limpiar notas/numero (enviar null) en vez de ignorarlos.
+    # Esto permite limpiar notas (enviar null) en vez de ignorarlas; un numero en
+    # null se vuelve a asignar solo.
     cambios = data.model_dump(exclude_unset=True)
     if "fecha" in cambios and cambios["fecha"] is None:
         # fecha es obligatoria: no permitir nulearla
         del cambios["fecha"]
+    if "numero" in cambios and cambios["numero"] != pedido.numero:
+        cambios["numero"] = _numero_libre(cambios["numero"], db, pedido_id)
     envio = cambios.get("fecha_envio", pedido.fecha_envio)
     llegada = cambios.get("fecha_llegada", pedido.fecha_llegada)
     if envio and llegada and llegada < envio:
